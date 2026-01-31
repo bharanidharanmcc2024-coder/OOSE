@@ -1,0 +1,61 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Test Page</title>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+<body>
+    <h1>Testing JavaScript</h1>
+    <button id="testBtn" class="role-btn" data-role="staff">Test Button</button>
+    <p id="output">Click the button</p>
+
+    <script>
+        // Test Supabase config
+        const SUPABASE_URL = 'https://rshmcolqgastldfioepi.supabase.co';
+        const SUPABASE_ANON_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InJzaG1jb2xxZ2FzdGxkZmlvZXBpIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjQ0MjIzMzMsImV4cCI6MjA3OTk5ODMzM30.gla0iNHC6bW50YVnvwd4y-3mafxx3qO8j1nvH6ahOVs';
+
+        console.log('Supabase URL:', SUPABASE_URL);
+        console.log('Supabase loaded:', typeof window.supabase);
+
+        // Test if Supabase client can be created
+        try {
+            const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+            console.log('Supabase client created:', supabase);
+            document.getElementById('output').textContent = 'Supabase connected successfully!';
+        } catch (error) {
+            console.error('Error:', error);
+            document.getElementById('output').textContent = 'Error: ' + error.message;
+        }
+
+        // Test button click
+        document.getElementById('testBtn').addEventListener('click', function() {
+            alert('Button clicked! Role: ' + this.dataset.role);
+            document.getElementById('output').textContent = 'Button works! Role: ' + this.dataset.role;
+        });
+
+        // Test loading users
+        async function testLoadUsers() {
+            try {
+                const supabase = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+                const { data, error } = await supabase
+                    .from('users')
+                    .select('*');
+                
+                if (error) throw error;
+                console.log('Users loaded:', data);
+                document.getElementById('output').innerHTML = 'Users: ' + JSON.stringify(data, null, 2);
+            } catch (error) {
+                console.error('Error loading users:', error);
+                document.getElementById('output').textContent = 'Error loading users: ' + error.message;
+            }
+        }
+
+        // Test after page loads
+        setTimeout(() => {
+            testLoadUsers();
+        }, 1000);
+    </script>
+</body>
+</html>
