@@ -20,7 +20,8 @@ if (!window.appState) {
         currentPage: 'dashboard',
         patients: [],
         users: [],
-        selectedPatient: null
+        selectedPatient: null,
+        pendingRecords: [] // Temporary storage for uncommitted records
     };
 }
 
@@ -82,6 +83,12 @@ async function loadUsersFromDB() {
 async function calculateStats() {
     await loadPatientsFromDB();
     
+    // Load pending records from localStorage
+    const storedPending = localStorage.getItem('pendingRecords');
+    if (storedPending) {
+        window.appState.pendingRecords = JSON.parse(storedPending);
+    }
+    
     const admitted = window.appState.patients.filter(p => p.status === 'admitted').length;
     const deceased = window.appState.patients.filter(p => p.status === 'deceased').length;
     
@@ -91,15 +98,17 @@ async function calculateStats() {
         new Date(p.admission_date) >= last28Days
     ).length;
     
-    const pending = window.appState.patients.filter(p => 
+    // Count database pending + localStorage pending
+    const dbPending = window.appState.patients.filter(p => 
         !p.is_admission_committed || (p.status === 'deceased' && !p.is_death_committed)
     ).length;
+    const totalPending = dbPending + window.appState.pendingRecords.length;
     
     return {
         totalAdmissions: window.appState.patients.length,
         admissionsLast28: recent,
         totalDeaths: deceased,
-        pendingCommitments: pending
+        pendingCommitments: totalPending
     };
 }
 
@@ -167,7 +176,7 @@ function initLogin() {
     console.log('initLogin called, found role buttons:', roleButtons.length);
     
     // Store selected role in window
-    window.window.selectedRole = 'staff';
+    window.selectedRole = 'staff';
     
     const roleDescriptions = {
         staff: 'For caregivers and support staff',
@@ -181,9 +190,9 @@ function initLogin() {
             console.log('Role button clicked:', btn.dataset.role);
             roleButtons.forEach(b => b.classList.remove('active'));
             btn.classList.add('active');
-            window.window.selectedRole = btn.dataset.role;
-            roleDescription.textContent = roleDescriptions[window.window.selectedRole];
-            console.log('Selected role updated to:', window.window.selectedRole);
+            window.selectedRole = btn.dataset.role;
+            roleDescription.textContent = roleDescriptions[window.selectedRole];
+            console.log('Selected role updated to:', window.selectedRole);
         });
     });
     
@@ -302,6 +311,11 @@ async function switchPage(pageName) {
         case 'death':
             await updateDeathPatientList();
             break;
+        case 'search':
+            // Ensure patients are loaded and search UI initialized
+            await loadPatientsFromDB();
+            initSearch();
+            break;
     }
 }
 
@@ -320,11 +334,21 @@ async function updateDashboard() {
 
 function updatePendingList() {
     const pendingList = document.getElementById('pendingList');
-    const pending = window.appState.patients.filter(p => 
+    
+    // Load pending records from localStorage
+    const storedPending = localStorage.getItem('pendingRecords');
+    if (storedPending) {
+        window.appState.pendingRecords = JSON.parse(storedPending);
+    }
+    
+    // Combine database pending and localStorage pending
+    const dbPending = window.appState.patients.filter(p => 
         !p.is_admission_committed || (p.status === 'deceased' && !p.is_death_committed)
     );
     
-    if (pending.length === 0) {
+    const allPending = [...window.appState.pendingRecords, ...dbPending];
+    
+    if (allPending.length === 0) {
         pendingList.innerHTML = `
             <div class="empty-state">
                 <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
@@ -335,15 +359,23 @@ function updatePendingList() {
             </div>
         `;
     } else {
-        pendingList.innerHTML = pending.map(p => `
-            <div class="pending-item">
-                <div class="pending-item-info">
-                    <h4>${p.name}</h4>
-                    <p>${!p.is_admission_committed ? 'Admission' : 'Death'} • ${formatDate(p.admission_date)}</p>
+        const isAuthorized = window.appState.currentUser.role !== 'staff';
+        
+        pendingList.innerHTML = allPending.map((p, index) => {
+            const recordType = p.type || (!p.is_admission_committed ? 'admission' : 'death');
+            const date = p.admission_date || p.death_date || p.created_at;
+            const name = p.name || p.patientName;
+            
+            return `
+                <div class="pending-item">
+                    <div class="pending-item-info">
+                        <h4>${name}</h4>
+                        <p>${recordType === 'admission' ? 'Admission' : 'Death'} • ${formatDate(date)}</p>
+                    </div>
+                    ${isAuthorized ? `<button class="btn btn-outline btn-sm" onclick="commitRecord(${index}, '${recordType}')">Commit</button>` : '<span class="status-badge" style="background: #fbbf24;">Pending</span>'}
                 </div>
-                ${window.appState.currentUser.role !== 'staff' ? '<button class="btn btn-outline btn-sm">Commit</button>' : ''}
-            </div>
-        `).join('');
+            `;
+        }).join('');
     }
 }
 
@@ -361,6 +393,130 @@ function updateRecentAdmissions() {
         </tr>
     `).join('');
 }
+
+// Search page functions
+function initSearch() {
+    const input = document.getElementById('searchInput');
+    const results = document.getElementById('searchResults');
+    if (!input || !results) return;
+
+    input.addEventListener('input', (e) => {
+        const q = e.target.value.trim();
+        searchPatients(q);
+    });
+
+    // initial load
+    searchPatients('');
+}
+
+function searchPatients(query) {
+    // load latest
+    const storedPending = localStorage.getItem('pendingRecords');
+    if (storedPending) window.appState.pendingRecords = JSON.parse(storedPending);
+
+    const dbList = window.appState.patients || [];
+    const combined = [...window.appState.pendingRecords, ...dbList];
+
+    const q = (query || '').toLowerCase();
+    const filtered = combined.filter(p => {
+        const name = (p.name || p.patientName || '').toLowerCase();
+        const memo = (p.memo_number || '').toLowerCase();
+        const aadhar = (p.aadhar_number || '').toLowerCase();
+        return q === '' || name.includes(q) || memo.includes(q) || aadhar.includes(q);
+    });
+
+    const results = document.getElementById('searchResults');
+    if (!results) return;
+
+    if (filtered.length === 0) {
+        results.innerHTML = '<div class="empty-state"><p>No patients found</p></div>';
+        return;
+    }
+
+    results.innerHTML = filtered.map(p => {
+        const name = p.name || p.patientName || 'Unknown';
+        const meta = p.memo_number ? `Memo: ${p.memo_number}` : '';
+        const id = p.id || p.id; // keep id
+        return `
+            <div class="patient-item" data-id="${id}" onclick="showPatientDetails('${id}')">
+                <h4>${name}</h4>
+                <p>${meta}</p>
+            </div>
+        `;
+    }).join('');
+}
+
+function showPatientDetails(id) {
+    // reload pending
+    const storedPending = localStorage.getItem('pendingRecords');
+    if (storedPending) window.appState.pendingRecords = JSON.parse(storedPending);
+
+    // Combine local pending records and all DB patients so we can show details for any patient
+    const dbList = window.appState.patients || [];
+    const combined = [...window.appState.pendingRecords, ...dbList];
+
+    const record = combined.find(r => r.id === id);
+    const details = document.getElementById('patientDetails');
+    if (!details) return;
+
+    if (!record) {
+        details.innerHTML = '<div class="empty-state"><p>Patient not found</p></div>';
+        return;
+    }
+
+    const name = record.name || record.patientName || 'Unknown';
+    const age = record.age || '';
+    const memo = record.memo_number || '';
+    const aadhar = record.aadhar_number || '';
+    const guardian = record.guardian_name || '';
+    const admissionDate = record.admission_date || '';
+    const deathDate = record.death_date || '';
+    const photo = record.photo_url || null;
+
+    const isPendingLocal = window.appState.pendingRecords.findIndex(p => p.id === id) >= 0;
+    const isDbPending = (!!record && ((record.is_admission_committed === false) || (record.is_death_committed === false)));
+    const isAuthorized = window.appState.currentUser && window.appState.currentUser.role !== 'staff';
+
+    details.innerHTML = `
+        <div class="patient-details">
+            <div style="display:flex;gap:16px;align-items:center;">
+                ${photo ? `<img src="${photo}" alt="photo">` : ''}
+                <div>
+                    <h3>${name}</h3>
+                    <p class="muted">${memo}</p>
+                </div>
+            </div>
+            <div class="card">
+                <div class="detail-row"><strong>Age</strong><span>${age}</span></div>
+                <div class="detail-row"><strong>Aadhar</strong><span>${aadhar}</span></div>
+                <div class="detail-row"><strong>Guardian</strong><span>${guardian}</span></div>
+                <div class="detail-row"><strong>Admission Date</strong><span>${formatDate(admissionDate)}</span></div>
+                <div class="detail-row"><strong>Death Date</strong><span>${formatDate(deathDate)}</span></div>
+            </div>
+            <div>
+                ${((isPendingLocal || isDbPending) ? (isAuthorized ? `<button class="btn btn-primary" onclick="commitPending('${id}', '${record.type === 'death' ? 'death' : 'admission'}')">Commit</button>` : `<span class="status-badge">Pending</span>`) : '')}
+            </div>
+        </div>
+    `;
+}
+
+// helper to commit pending by id
+async function commitPending(id, type) {
+    // find index in combined pending array
+    const storedPending = localStorage.getItem('pendingRecords');
+    if (storedPending) window.appState.pendingRecords = JSON.parse(storedPending);
+    const dbPending = window.appState.patients.filter(p => !p.is_admission_committed || (p.status === 'deceased' && !p.is_death_committed));
+    const combined = [...window.appState.pendingRecords, ...dbPending];
+    const index = combined.findIndex(r => r.id === id);
+    if (index < 0) { showToast('Record not found', 'error'); return; }
+    await commitRecord(index, type);
+    // refresh UI
+    searchPatients(document.getElementById('searchInput')?.value || '');
+    document.getElementById('patientDetails').innerHTML = '<div class="empty-state"><p>Select a patient to view details</p></div>';
+}
+
+window.showPatientDetails = showPatientDetails;
+window.commitPending = commitPending;
 
 // Admission Form
 function initAdmissionForm() {
@@ -396,6 +552,7 @@ function initAdmissionForm() {
         }
         
         const newPatient = {
+            id: generateId(),
             name: document.getElementById('patientName').value,
             age: parseInt(document.getElementById('patientAge').value),
             date_of_birth: document.getElementById('patientDOB').value,
@@ -407,12 +564,17 @@ function initAdmissionForm() {
             photo_url: photoUrl,
             fingerprint_url: fingerprintUrl,
             is_admission_committed: false,
-            created_by: window.appState.currentUser.id
+            created_by: window.appState.currentUser.id,
+            created_at: new Date().toISOString(),
+            type: 'admission'
         };
         
         try {
-            await addPatientToDB(newPatient);
-            showToast('Patient admission registered successfully!', 'success');
+            // All users add to pending records (not database yet)
+            window.appState.pendingRecords.push(newPatient);
+            localStorage.setItem('pendingRecords', JSON.stringify(window.appState.pendingRecords));
+            showToast('Admission added - pending approval from Trustee/Founder', 'info');
+            
             form.reset();
             photoPreview.innerHTML = '';
             fingerprintPreview.innerHTML = '';
@@ -457,15 +619,22 @@ function initDeathRegistration() {
                 try {
                     const patient = window.appState.patients.find(p => p.id === window.appState.selectedPatient);
                     if (patient) {
-                        const updates = {
+                        const deathRecord = {
+                            id: patient.id,
+                            patientName: patient.name,
                             status: 'deceased',
                             death_date: document.getElementById('deathDate').value,
                             death_reason: document.getElementById('deathReason').value,
-                            is_death_committed: false
+                            is_death_committed: false,
+                            type: 'death',
+                            updated_by: window.appState.currentUser.id
                         };
                         
-                        await updatePatientInDB(patient.id, updates);
-                        showToast(`Death registration for ${patient.name} has been recorded.`, 'success');
+                        // All users add to pending records (not database yet)
+                        window.appState.pendingRecords.push(deathRecord);
+                        localStorage.setItem('pendingRecords', JSON.stringify(window.appState.pendingRecords));
+                        showToast(`Death registration for ${patient.name} - pending approval`, 'info');
+                        
                         form.reset();
                         document.getElementById('deathFormCard').style.display = 'none';
                         window.appState.selectedPatient = null;
@@ -523,14 +692,93 @@ function clearFileInput(inputId, previewId) {
     }
 }
 
+// Commit function for Trustee/Founder
+async function commitRecord(index, type) {
+    if (window.appState.currentUser.role === 'staff') {
+        showToast('Only Trustees and Founders can commit records', 'error');
+        return;
+    }
+    
+    try {
+        // Load pending records
+        const storedPending = localStorage.getItem('pendingRecords');
+        if (storedPending) {
+            window.appState.pendingRecords = JSON.parse(storedPending);
+        }
+        
+        const dbPending = window.appState.patients.filter(p => 
+            !p.is_admission_committed || (p.status === 'deceased' && !p.is_death_committed)
+        );
+        
+        const allPending = [...window.appState.pendingRecords, ...dbPending];
+        const record = allPending[index];
+        
+        if (!record) {
+            showToast('Record not found', 'error');
+            return;
+        }
+        
+        if (type === 'admission') {
+            // Check if it's in localStorage (staff-created)
+            if (index < window.appState.pendingRecords.length) {
+                // Add to database: make a copy and remove temporary fields
+                const payload = { ...record };
+                delete payload.type;
+                delete payload.id; // Let DB generate a proper UUID
+
+                await addPatientToDB(payload);
+
+                // Remove from pending
+                window.appState.pendingRecords.splice(index, 1);
+                localStorage.setItem('pendingRecords', JSON.stringify(window.appState.pendingRecords));
+                showToast('Admission committed successfully!', 'success');
+            } else {
+                // Update existing database record to mark committed
+                await updatePatientInDB(record.id, { is_admission_committed: true });
+                showToast('Admission committed successfully!', 'success');
+            }
+            // Refresh patients from DB after changes
+            await loadPatientsFromDB();
+        } else if (type === 'death') {
+            // Check if it's in localStorage
+            const pendingIndex = window.appState.pendingRecords.findIndex(p => p.id === record.id && p.type === 'death');
+            if (pendingIndex >= 0) {
+                // Update patient in database
+                await updatePatientInDB(record.id, {
+                    status: 'deceased',
+                    death_date: record.death_date,
+                    death_reason: record.death_reason,
+                    is_death_committed: true
+                });
+                // Remove from pending
+                window.appState.pendingRecords.splice(pendingIndex, 1);
+                localStorage.setItem('pendingRecords', JSON.stringify(window.appState.pendingRecords));
+                showToast('Death registration committed successfully!', 'success');
+            } else {
+                // Update database record
+                await updatePatientInDB(record.id, { is_death_committed: true });
+                showToast('Death registration committed successfully!', 'success');
+            }
+        }
+        
+        // Refresh dashboard
+        await updateDashboard();
+    } catch (error) {
+        console.error('Error committing record:', error);
+        showToast('Failed to commit record', 'error');
+    }
+}
+
 // Initialize Application
 document.addEventListener('DOMContentLoaded', () => {
     initLogin();
     initNavigation();
     initAdmissionForm();
     initDeathRegistration();
+    initSearch();
 });
 
 // Make functions globally accessible
 window.selectDeathPatient = selectDeathPatient;
 window.clearFileInput = clearFileInput;
+window.commitRecord = commitRecord;

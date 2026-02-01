@@ -187,6 +187,55 @@ body:has(#dashboardPage.active) {
     margin-bottom: var(--spacing-lg);
 }
 
+/* Search Page Styles */
+.search-layout {
+    display: grid;
+    grid-template-columns: 1fr 1.2fr;
+    gap: var(--spacing-lg);
+}
+
+.search-pane {
+    padding: var(--spacing-lg);
+}
+
+.details-pane {
+    padding: var(--spacing-lg);
+    border-left: 1px solid var(--border);
+    min-height: 300px;
+}
+
+.patient-list .patient-item {
+    padding: var(--spacing-sm);
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border);
+    background: var(--card-bg);
+    margin-bottom: var(--spacing-sm);
+    cursor: pointer;
+}
+
+.patient-list .patient-item.selected {
+    border-color: var(--primary);
+    box-shadow: 0 2px 8px rgba(0,0,0,0.05);
+}
+
+.patient-details {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: var(--spacing-md);
+}
+
+.patient-details img {
+    max-width: 120px;
+    border-radius: 8px;
+}
+
+.detail-row {
+    display: flex;
+    justify-content: space-between;
+    padding: 8px 0;
+    border-bottom: 1px dashed var(--border);
+}
+
 /* Forms */
 .form-group {
     margin-bottom: var(--spacing-lg);

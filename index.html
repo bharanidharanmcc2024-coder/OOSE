@@ -114,6 +114,13 @@
                     </svg>
                     <span>Death Registration</span>
                 </a>
+                <a href="#" class="nav-item" data-page="search">
+                    <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                        <circle cx="11" cy="11" r="6"></circle>
+                        <line x1="21" y1="21" x2="16.65" y2="16.65"></line>
+                    </svg>
+                    <span>Search Patients</span>
+                </a>
             </nav>
 
             <div class="sidebar-footer">
@@ -346,6 +353,29 @@
                         <button type="submit" class="btn btn-primary">Register Death</button>
                     </div>
                 </form>
+            </div>
+
+            <!-- Search Patients Content -->
+            <div id="searchContent" class="content-section">
+                <div class="page-header">
+                    <h1>Search Patients</h1>
+                    <p>Lookup patient records and view full details.</p>
+                </div>
+
+                <div class="card search-layout">
+                    <div class="search-pane">
+                        <div class="form-group">
+                            <label for="searchInput">Search by name, memo or Aadhar</label>
+                            <input type="text" id="searchInput" placeholder="Start typing to search...">
+                        </div>
+                        <div id="searchResults" class="patient-list"></div>
+                    </div>
+                    <div class="details-pane" id="patientDetails">
+                        <div class="empty-state">
+                            <p>Select a patient to view details</p>
+                        </div>
+                    </div>
+                </div>
             </div>
 
         </main>
